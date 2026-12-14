@@ -1,116 +1,145 @@
 import json
+import os
+import re
+from typing import Any, Dict, List, Optional
 from google import genai
-
-GEMINI_API_KEY = "AQ.Ab8RN6KO_ImdFhCFFS0-6k0p1F4IrC5QD6gd1NXcQ-F4YGb9Bw"
-MODEL_NAME = "gemini-3.5-flash-lite"
+from google.genai import types
 
 
-def _get_client():
-    if not GEMINI_API_KEY or GEMINI_API_KEY == "YOUR_GEMINI_API_KEY":
-        return None
-    return genai.Client(api_key=GEMINI_API_KEY)
+DEFAULT_GEMINI_API_KEY = ""
+DEFAULT_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
 
-def analyze_news_with_gemini(user_news: str, search_data: dict) -> dict:
-    client = _get_client()
-    references = search_data.get("references", [])
-    trace_logs = search_data.get("trace_logs", [])
-    has_matches = search_data.get("has_matches", False)
+def _get_api_key() -> str:
+    env_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if env_key:
+        return env_key
+    return DEFAULT_GEMINI_API_KEY.strip()
 
-    trace_summary = "\n".join(
-        [f"- {t['source']}: {t['status']}" for t in trace_logs]
-    ) or "No outlet trace data available."
 
-    sources_text = "\n".join(
-        [f"- [{r['domain']}] {r['title']}: {r['content']}" for r in references]
-    ) or "No matching live articles found on Geo, BBC, or tracked sources."
+def _extract_json(text: str) -> Dict[str, Any]:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return {}
 
-    if not client:
-        missing_outlets = [t["source"] for t in trace_logs if t["status"] != "FOUND"]
-        outlet_note = ", ".join(missing_outlets[:4]) if missing_outlets else "Geo, BBC"
-        return {
-            "verdict": "FAKE" if not has_matches else "UNVERIFIED",
-            "confidence": 25 if not has_matches else 50,
-            "reason": (
-                f"No such news found here across {outlet_note} or live search results. "
-                "Add a Gemini API key in gemini_service.py for full AI cross-verification."
-            )
-        }
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
 
     try:
-        prompt = f"""
-You are a strict fact-checking AI analyzer.
-Evaluate the claim below using both factual knowledge and the outlet trace / search results.
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
 
-Claim to Verify:
-"{user_news}"
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
 
-Outlet Trace Results (Geo, BBC, Dawn, Reuters, ARY, etc.):
-{trace_summary}
+    return {}
 
-Live Search Evidence:
-{sources_text}
 
-Rules:
-1. If the claim is an established true fact (such as "Islamabad is the capital of Pakistan"), mark it as REAL even if live search results are empty, and mention whether Geo/BBC/live news had matching coverage.
-2. If the claim is false (such as "Karachi is the capital of Pakistan"), mark it as FAKE and explain why.
-3. If a news claim has no matching report on Geo, BBC, or search results and cannot be confirmed, state clearly that no such news was found there and mark as UNVERIFIED or FAKE.
-4. Respond ONLY in valid JSON:
-{{
-  "verdict": "REAL",
-  "confidence": 90,
-  "reason": "Clear 2-3 sentence explanation in English."
-}}
+def _format_sources(sources: Optional[List[Dict[str, Any]]]) -> str:
+    if not sources:
+        return "No external source snippets were provided."
+
+    lines = []
+    for idx, src in enumerate(sources, start=1):
+        title = src.get("title") or src.get("source") or f"Source {idx}"
+        url = src.get("url") or src.get("link") or ""
+        snippet = src.get("snippet") or src.get("content") or ""
+        lines.append(f"[{idx}] {title} ({url}): {snippet}")
+    return "\n".join(lines)
+
+
+def verify_claim_with_gemini(
+    claim: str,
+    sources: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    api_key = _get_api_key()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is missing.")
+
+    client = genai.Client(api_key=api_key)
+    formatted_sources = _format_sources(sources)
+
+    prompt = f"""
+You are a strict fact-checking and fake news verification assistant.
+Analyze the following claim using general factual knowledge and any provided search results.
+
+Claim:
+{claim}
+
+Search / Trace Context:
+{formatted_sources}
+
+Respond ONLY in valid JSON with these exact keys:
+- "verdict": one of "REAL", "FAKE", "MISLEADING", or "UNVERIFIED"
+- "confidence": integer from 0 to 100
+- "explanation": clear, concise explanation of why the claim is real, fake, misleading, or unverified
+- "key_points": list of up to 3 short bullet strings
 """
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt
-        )
+    last_error: Optional[Exception] = None
 
-        cleaned = response.text.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("\n", 1)[-1]
-        if cleaned.endswith("```"):
-            cleaned = cleaned.rsplit("```", 1)[0]
-        cleaned = cleaned.replace("```json", "").replace("```", "").strip()
-
-        parsed = json.loads(cleaned)
-        verdict = str(parsed.get("verdict", "UNVERIFIED")).upper()
-        if verdict not in {"REAL", "FAKE", "UNVERIFIED"}:
-            verdict = "UNVERIFIED"
-
-        confidence = parsed.get("confidence", 0)
+    for model_name in DEFAULT_MODELS:
         try:
-            confidence = max(0, min(100, int(confidence)))
-        except (TypeError, ValueError):
-            confidence = 0
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                ),
+            )
+            raw_text = (getattr(response, "text", None) or "").strip()
+            data = _extract_json(raw_text)
 
-        reason = str(parsed.get("reason", "Verification completed.")).strip()
+            verdict = str(data.get("verdict") or "").strip().upper()
+            if verdict not in {"REAL", "FAKE", "MISLEADING", "UNVERIFIED"}:
+                upper_raw = raw_text.upper()
+                if "FAKE" in upper_raw:
+                    verdict = "FAKE"
+                elif "MISLEADING" in upper_raw:
+                    verdict = "MISLEADING"
+                elif "REAL" in upper_raw or "TRUE" in upper_raw:
+                    verdict = "REAL"
+                else:
+                    verdict = "UNVERIFIED"
 
-        return {
-            "verdict": verdict,
-            "confidence": confidence,
-            "reason": reason
-        }
+            confidence_raw = data.get("confidence", 75)
+            try:
+                confidence = max(0, min(100, int(float(confidence_raw))))
+            except Exception:
+                confidence = 75
 
-    except Exception as e:
-        return {
-            "verdict": "UNVERIFIED",
-            "confidence": 0,
-            "reason": f"Trace completed, but Gemini verification encountered an error: {str(e)[:90]}"
-        }
+            explanation = str(data.get("explanation") or "").strip()
+            if not explanation:
+                explanation = raw_text or "Verification completed."
 
+            key_points_raw = data.get("key_points")
+            key_points = (
+                [str(item).strip() for item in key_points_raw if str(item).strip()][:3]
+                if isinstance(key_points_raw, list)
+                else []
+            )
 
-def ask_gemini_assistant(question: str) -> str:
-    client = _get_client()
-    if not client:
-        return "Gemini API key is not configured yet. Please add your key in gemini_service.py."
-    try:
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=f"You are a helpful assistant inside a Fake News Detector App. Answer clearly and concisely:\n\n{question}"
-        )
-        return response.text.strip()
-    except Exception as e:
-        return f"Unable to process your question right now: {str(e)[:90]}"
+            return {
+                "verdict": verdict,
+                "confidence": confidence,
+                "explanation": explanation,
+                "key_points": key_points,
+                "model": model_name,
+            }
+        except Exception as exc:
+            last_error = exc
+            err_str = str(exc)
+            if "401" in err_str or "UNAUTHENTICATED" in err_str or "API_KEY_INVALID" in err_str:
+                raise RuntimeError(f"Gemini 401 authentication failed: {exc}") from exc
+            continue
+
+    raise RuntimeError(f"Gemini verification failed across models: {last_error}")
