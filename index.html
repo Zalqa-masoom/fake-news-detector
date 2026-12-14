@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b14" />
+  <title>FAKE NEWS DETECTOR APP</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0d1526;
+      --panel-2: #111c33;
+      --border: #1e2f4d;
+      --cyan: #00f0ff;
+      --green: #10b981;
+      --red: #ff3b5c;
+      --amber: #f59e0b;
+      --text: #e2e8f0;
+      --muted: #8899b4;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 15% 12%, rgba(0, 240, 255, 0.08), transparent 40%),
+        radial-gradient(circle at 85% 85%, rgba(255, 59, 92, 0.07), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 20px 14px 110px;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 560px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 0 36px rgba(0, 240, 255, 0.08);
+    }
+
+    .brand-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo-box {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: rgba(0, 240, 255, 0.08);
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .app-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: var(--cyan);
+      font-family: "Consolas", "Courier New", monospace;
+    }
+
+    .sub-code {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: "Consolas", monospace;
+      margin-top: 3px;
+    }
+
+    .input-wrap {
+      margin-top: 16px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 105px;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px;
+      font-size: 14px;
+      resize: vertical;
+      outline: none;
+      font-family: inherit;
+    }
+
+    textarea:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.14);
+    }
+
+    .scan-btn {
+      width: 100%;
+      margin-top: 12px;
+      padding: 13px;
+      border: 1px solid rgba(0, 240, 255, 0.45);
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0.18), rgba(16, 185, 129, 0.18));
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.8px;
+      font-family: "Consolas", monospace;
+      cursor: pointer;
+    }
+
+    .scan-btn:hover {
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0.28), rgba(16, 185, 129, 0.28));
+    }
+
+    .loader {
+      display: none;
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #09101e;
+      border: 1px dashed rgba(0, 240, 255, 0.35);
+      font-family: "Consolas", monospace;
+      font-size: 12px;
+      color: var(--cyan);
+    }
+
+    .result-box {
+      display: none;
+      margin-top: 18px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .verdict-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .badge {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-family: "Consolas", monospace;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.6px;
+    }
+
+    .badge-fake {
+      background: rgba(255, 59, 92, 0.16);
+      color: #ff6b84;
+      border: 1px solid rgba(255, 59, 92, 0.45);
+    }
+
+    .badge-real {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+    }
+
+    .badge-unverified {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+
+    .reason-text {
+      margin: 8px 0 14px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: #cbd5e1;
+    }
+
+    .section-label {
+      font-family: "Consolas", monospace;
+      font-size: 11px;
+      letter-spacing: 0.8px;
+      color: var(--cyan);
+      margin: 14px 0 8px;
+      text-transform: uppercase;
+    }
+
+    .trace-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .trace-item {
+      background: #080e1a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: "Consolas", monospace;
+      font-size: 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .trace-miss {
+      color: #ff6b84;
+      text-align: right;
+    }
+
+    .trace-hit {
+      color: #34d399;
+      text-align: right;
+    }
+
+    .ref-link {
+      display: block;
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #080e1a;
+      border: 1px solid var(--border);
+      color: var(--cyan);
+      text-decoration: none;
+      font-size: 13px;
+    }
+
+    .ref-link:hover {
+      border-color: var(--cyan);
+    }
+
+    .side-dock {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end;
+    }
+
+    .dock-btn {
+      padding: 9px 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 240, 255, 0.5);
+      background: #0c172c;
+      color: var(--cyan);
+      font-family: "Consolas", monospace;
+      font-weight: 700;
+      font-size: 11px;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+    }
+
+    .dock-btn.install-btn {
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #34d399;
+    }
+
+    .gemini-drawer {
+      display: none;
+      position: fixed;
+      right: 12px;
+      bottom: 92px;
+      width: 310px;
+      max-width: calc(100vw - 24px);
+      background: #0c1527;
+      border: 1px solid rgba(0, 240, 255, 0.4);
+      border-radius: 14px;
+      padding: 14px;
+      z-index: 60;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    }
+
+    .drawer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: "Consolas", monospace;
+      font-size: 12px;
+      color: var(--cyan);
+      margin-bottom: 10px;
+    }
+
+    .drawer-head button {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    .drawer-input {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #070d19;
+      color: var(--text);
+      font-size: 13px;
+      margin-bottom: 8px;
+      outline: none;
+    }
+
+    .drawer-send {
+      width: 100%;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 240, 255, 0.4);
+      background: rgba(0, 240, 255, 0.14);
+      color: #fff;
+      font-family: "Consolas", monospace;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .drawer-reply {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 8px;
+      background: #070d19;
+      border: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      max-height: 180px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="brand-bar">
+      <div class="logo-box" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2L4 6V12C4 17.2 7.4 21.8 12 23C16.6 21.8 20 17.2 20 12V6L12 2Z" stroke="#00f0ff" stroke-width="1.8" />
+          <circle cx="12" cy="12" r="3.5" stroke="#10b981" stroke-width="1.8" />
+          <path d="M14.5 14.5L17.5 17.5" stroke="#ff3b5c" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="app-title">FAKE NEWS DETECTOR APP</h1>
+        <div class="sub-code">[LIVE SOURCE TRACE // GEO • BBC • WEB]</div>
+      </div>
+    </div>
+
+    <div class="input-wrap">
+      <textarea id="newsInput" placeholder="Enter a headline, claim, or news statement to verify across Geo, BBC, and live sources..."></textarea>
+      <button class="scan-btn" onclick="runScan()">&gt;_ TRACE &amp; VERIFY NEWS</button>
+    </div>
+
+    <div id="loader" class="loader">&gt; Tracing Geo, BBC &amp; live sources...</div>
+
+    <div id="resultBox" class="result-box">
+      <div class="verdict-row">
+        <span id="verdictBadge" class="badge badge-unverified">SCANNING</span>
+        <span id="confText" style="font-family:Consolas,monospace; font-size:12px; color:#8899b4;"></span>
+      </div>
+      <p id="reasonText" class="reason-text"></p>
+
+      <div class="section-label">Source Trace Log</div>
+      <div id="traceGrid" class="trace-grid"></div>
+
+      <div class="section-label">Matched Reference Links</div>
+      <div id="refList"></div>
+    </div>
+  </div>
+
+  <div id="geminiDrawer" class="gemini-drawer">
+    <div class="drawer-head">
+      <span>GEMINI ASSISTANT</span>
+      <button onclick="toggleGemini()">×</button>
+    </div>
+    <input id="askInput" class="drawer-input" type="text" placeholder="Ask any question..." />
+    <button class="drawer-send" onclick="sendQuestion()">Ask</button>
+    <div id="askReply" class="drawer-reply">Ask a question to get an answer from Gemini.</div>
+  </div>
+
+  <div class="side-dock">
+    <button id="installAppBtn" class="dock-btn install-btn" onclick="installApp()">Install App</button>
+    <button class="dock-btn" onclick="toggleGemini()">Ask Gemini</button>
+  </div>
+
+  <script>
+    const API_BASE = "";
+    let debounceTimer;
+    let deferredPrompt = null;
+    const newsInput = document.getElementById("newsInput");
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("service-worker.js").catch(() => {});
+      });
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+    });
+
+    async function installApp() {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+      } else {
+        alert("To install this app: open browser menu (⋮) and select 'Install app' or 'Add to Home screen'.");
+      }
+    }
+
+    newsInput.addEventListener("input", () => {
+      clearTimeout(debounceTimer);
+      if (newsInput.value.trim().length > 15) {
+        debounceTimer = setTimeout(runScan, 1500);
+      }
+    });
+
+    async function runScan() {
+      const text = newsInput.value.trim();
+      if (!text) return;
+
+      document.getElementById("loader").style.display = "block";
+      document.getElementById("resultBox").style.display = "none";
+
+      try {
+        const res = await fetch(`${API_BASE}/check-news`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text })
+        });
+        const data = await res.json();
+
+        const badge = document.getElementById("verdictBadge");
+        const vUpper = (data.verdict || "UNVERIFIED").toUpperCase();
+        badge.innerText = vUpper;
+        badge.className = "badge " + (
+          vUpper.includes("FAKE") ? "badge-fake" :
+          vUpper.includes("REAL") ? "badge-real" : "badge-unverified"
+        );
+
+        document.getElementById("confText").innerText = `CONFIDENCE: ${data.confidence ?? 0}%`;
+        document.getElementById("reasonText").innerText = data.reason || "";
+
+        const traceGrid = document.getElementById("traceGrid");
+        traceGrid.innerHTML = "";
+        const traces = data.trace_logs || [];
+        if (traces.length === 0) {
+          traceGrid.innerHTML = `
+            <div class="trace-item">
+              <strong>Geo / BBC</strong>
+              <span class="trace-miss">No such news found here</span>
+            </div>
+          `;
+        } else {
+          traces.forEach((t) => {
+            const isHit = t.status === "FOUND";
+            traceGrid.innerHTML += `
+              <div class="trace-item">
+                <strong>${t.source}</strong>
+                <span class="${isHit ? "trace-hit" : "trace-miss"}">${t.status}</span>
+              </div>
+            `;
+          });
+        }
+
+        const refList = document.getElementById("refList");
+        refList.innerHTML = "";
+        const refs = data.references || [];
+        if (refs.length === 0) {
+          refList.innerHTML = `<div style="font-size:12px; color:#94a3b8;">No matching reference links found. No such news found here.</div>`;
+        } else {
+          refs.forEach((r) => {
+            refList.innerHTML += `<a class="ref-link" href="${r.url}" target="_blank" rel="noopener">↗ ${r.title} (${r.domain})</a>`;
+          });
+        }
+
+        document.getElementById("resultBox").style.display = "block";
+      } catch (e) {
+        alert("Unable to connect to backend server. Make sure uvicorn is running.");
+      } finally {
+        document.getElementById("loader").style.display = "none";
+      }
+    }
+
+    function toggleGemini() {
+      const drawer = document.getElementById("geminiDrawer");
+      drawer.style.display = drawer.style.display === "block" ? "none" : "block";
+    }
+
+    async function sendQuestion() {
+      const qInput = document.getElementById("askInput");
+      const replyBox = document.getElementById("askReply");
+      const question = qInput.value.trim();
+      if (!question) return;
+
+      replyBox.innerText = "Thinking...";
+      try {
+        const res = await fetch(`${API_BASE}/ask-gemini`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const data = await res.json();
+        replyBox.innerText = data.reply || "No response received.";
+      } catch (e) {
+        replyBox.innerText = "Could not reach backend server.";
+      }
+    }
+  </script>
+</body>
+</html>
