@@ -1,20 +1,21 @@
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from google import genai
 from google.genai import types
 
 
-DEFAULT_GEMINI_API_KEY = ""
 DEFAULT_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
 
 def _get_api_key() -> str:
-    env_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    if env_key:
-        return env_key
-    return DEFAULT_GEMINI_API_KEY.strip()
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "GEMINI_API_KEY is not set. Set it in your environment or .env before starting Uvicorn."
+        )
+    return api_key
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
@@ -44,28 +45,54 @@ def _extract_json(text: str) -> Dict[str, Any]:
     return {}
 
 
-def _format_sources(sources: Optional[List[Dict[str, Any]]]) -> str:
+def _format_sources(sources: Optional[List[Any]]) -> str:
     if not sources:
         return "No external source snippets were provided."
 
+    if isinstance(sources, str):
+        return sources
+
     lines = []
     for idx, src in enumerate(sources, start=1):
-        title = src.get("title") or src.get("source") or f"Source {idx}"
-        url = src.get("url") or src.get("link") or ""
-        snippet = src.get("snippet") or src.get("content") or ""
-        lines.append(f"[{idx}] {title} ({url}): {snippet}")
+        if isinstance(src, dict):
+            title = src.get("title") or src.get("source") or f"Source {idx}"
+            url = src.get("url") or src.get("link") or ""
+            snippet = src.get("snippet") or src.get("content") or src.get("text") or ""
+            lines.append(f"[{idx}] {title} ({url}): {snippet}".strip())
+        else:
+            lines.append(f"[{idx}] {str(src)}")
     return "\n".join(lines)
 
 
-def verify_claim_with_gemini(
-    claim: str,
-    sources: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
+def _generate_with_fallback(prompt: str, temperature: float = 0.2) -> Tuple[str, str]:
     api_key = _get_api_key()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is missing.")
-
     client = genai.Client(api_key=api_key)
+    last_error: Optional[Exception] = None
+
+    for model_name in DEFAULT_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=temperature),
+            )
+            raw_text = (getattr(response, "text", None) or "").strip()
+            if raw_text:
+                return raw_text, model_name
+        except Exception as exc:
+            last_error = exc
+            err_str = str(exc)
+            if "401" in err_str or "UNAUTHENTICATED" in err_str or "API_KEY_INVALID" in err_str:
+                raise RuntimeError(f"Gemini 401 authentication failed: {exc}") from exc
+            continue
+
+    raise RuntimeError(f"Gemini request failed across models: {last_error}")
+
+
+def analyze_news_with_gemini(
+    claim: str,
+    sources: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
     formatted_sources = _format_sources(sources)
 
     prompt = f"""
@@ -85,61 +112,58 @@ Respond ONLY in valid JSON with these exact keys:
 - "key_points": list of up to 3 short bullet strings
 """
 
-    last_error: Optional[Exception] = None
+    raw_text, model_name = _generate_with_fallback(prompt=prompt, temperature=0.2)
+    data = _extract_json(raw_text)
 
-    for model_name in DEFAULT_MODELS:
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.2,
-                ),
-            )
-            raw_text = (getattr(response, "text", None) or "").strip()
-            data = _extract_json(raw_text)
+    verdict = str(data.get("verdict") or "").strip().upper()
+    if verdict not in {"REAL", "FAKE", "MISLEADING", "UNVERIFIED"}:
+        upper_raw = raw_text.upper()
+        if "FAKE" in upper_raw:
+            verdict = "FAKE"
+        elif "MISLEADING" in upper_raw:
+            verdict = "MISLEADING"
+        elif "REAL" in upper_raw or "TRUE" in upper_raw:
+            verdict = "REAL"
+        else:
+            verdict = "UNVERIFIED"
 
-            verdict = str(data.get("verdict") or "").strip().upper()
-            if verdict not in {"REAL", "FAKE", "MISLEADING", "UNVERIFIED"}:
-                upper_raw = raw_text.upper()
-                if "FAKE" in upper_raw:
-                    verdict = "FAKE"
-                elif "MISLEADING" in upper_raw:
-                    verdict = "MISLEADING"
-                elif "REAL" in upper_raw or "TRUE" in upper_raw:
-                    verdict = "REAL"
-                else:
-                    verdict = "UNVERIFIED"
+    confidence_raw = data.get("confidence", 75)
+    try:
+        confidence = max(0, min(100, int(float(confidence_raw))))
+    except Exception:
+        confidence = 75
 
-            confidence_raw = data.get("confidence", 75)
-            try:
-                confidence = max(0, min(100, int(float(confidence_raw))))
-            except Exception:
-                confidence = 75
+    explanation = str(data.get("explanation") or "").strip()
+    if not explanation:
+        explanation = raw_text or "Verification completed."
 
-            explanation = str(data.get("explanation") or "").strip()
-            if not explanation:
-                explanation = raw_text or "Verification completed."
+    key_points_raw = data.get("key_points")
+    key_points = (
+        [str(item).strip() for item in key_points_raw if str(item).strip()][:3]
+        if isinstance(key_points_raw, list)
+        else []
+    )
 
-            key_points_raw = data.get("key_points")
-            key_points = (
-                [str(item).strip() for item in key_points_raw if str(item).strip()][:3]
-                if isinstance(key_points_raw, list)
-                else []
-            )
+    return {
+        "verdict": verdict,
+        "confidence": confidence,
+        "explanation": explanation,
+        "key_points": key_points,
+        "model": model_name,
+    }
 
-            return {
-                "verdict": verdict,
-                "confidence": confidence,
-                "explanation": explanation,
-                "key_points": key_points,
-                "model": model_name,
-            }
-        except Exception as exc:
-            last_error = exc
-            err_str = str(exc)
-            if "401" in err_str or "UNAUTHENTICATED" in err_str or "API_KEY_INVALID" in err_str:
-                raise RuntimeError(f"Gemini 401 authentication failed: {exc}") from exc
-            continue
 
-    raise RuntimeError(f"Gemini verification failed across models: {last_error}")
+def ask_gemini_assistant(
+    question: str,
+    context: Optional[str] = None,
+) -> str:
+    context_block = f"\nContext:\n{context}\n" if context else ""
+    prompt = f"""
+You are a helpful AI assistant inside a Fake News Detector web application.
+Answer the user's question clearly, accurately, and concisely.
+{context_block}
+User Question:
+{question}
+"""
+    raw_text, _ = _generate_with_fallback(prompt=prompt, temperature=0.4)
+    return raw_text
